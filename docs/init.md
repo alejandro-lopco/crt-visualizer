@@ -6,10 +6,10 @@ OS: **Raspberry Pi OS Lite (64-bit)**.
 
 1. Instalar [Raspberry Pi Imager](https://www.raspberrypi.com/software/) e introducir la tarjeta SD en el equipo.
 2. **Device:** Raspberry Pi 4.
-3. **OS:** Raspberry Pi OS (other), then Raspberry Pi OS Lite (64-bit).
-4. **Storage:** the 32 GB card. Everything on it will be erased.
+3. **OS:** Raspberry Pi OS (other), escoger Raspberry Pi OS Lite (64-bit).
+4. **Storage:** the 32 GB card. Todo el contenido será borrado.
 5. **Customisation:**
-   - Hostname: `alepi`
+   - Hostname: `AlePi`
    - Localisation: Madrid
    - User: alepi
    - Wi-Fi: *credeciales de la wifi de casa*

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Visor de la Pi</title>
+<style>
+  body { margin: 0; padding: 16px; background: #222; color: #ddd; font: 14px system-ui, sans-serif; }
+  /* 4:3 como el televisor: los píxeles de PAL no son cuadrados. */
+  img { display: block; width: 768px; max-width: 100%; aspect-ratio: 4 / 3; background: #000; }
+</style>
+<img id="pantalla" alt="Pantalla de la Pi">
+<p id="estado">Conectando…</p>
+<script>
+  const pantalla = document.getElementById("pantalla");
+  const estado = document.getElementById("estado");
+
+  async function recibir() {
+    let visto = "";
+    let anterior = "";
+    for (;;) {
+      try {
+        // La respuesta no llega hasta que la pantalla cambia (o pasan 10 s).
+        const r = await fetch("/cuadro?visto=" + visto);
+        if (!r.ok) throw new Error(await r.text());
+        if (r.status === 200) {
+          const url = URL.createObjectURL(await r.blob());
+          pantalla.src = url;
+          await pantalla.decode();
+          URL.revokeObjectURL(anterior);
+          anterior = url;
+          visto = r.headers.get("X-Huella");
+          estado.textContent = `${pantalla.naturalWidth}x${pantalla.naturalHeight}, ` +
+            `último cambio a las ${new Date().toLocaleTimeString()}`;
+        }
+      } catch (e) {
+        estado.textContent = "Sin imagen de la Pi, reintentando: " + e.message;
+        visto = "";
+        await new Promise(seguir => setTimeout(seguir, 1000));
+      }
+    }
+  }
+  recibir();
+</script>
+</html>
