@@ -1,4 +1,5 @@
 // Visor muestra en el navegador del PC lo que se ve en la pantalla de la Pi.
+// Necesita sudo: el kernel no deja leer la imagen de otro programa sin él.
 package main
 
 import (
@@ -9,6 +10,8 @@ import (
 	"log"
 	"net/http"
 	"time"
+
+	"github.com/alejandro-lopco/crt-visualizer/internal/drm"
 )
 
 const (
@@ -27,43 +30,40 @@ const (
 var pagina []byte
 
 func main() {
-	leer, origen, err := elegirOrigen()
-	if err != nil {
-		log.Fatal(err)
-	}
+	var lector drm.Lector
 
 	// Una captura de prueba, para avisar aquí y no en el navegador si algo falla.
-	c, err := leer()
+	c, err := capturar(&lector)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s: %dx%d, %d bits por píxel, %d bytes por línea\n",
-		origen, c.Ancho, c.Alto, c.BytesPixel*8, c.BytesLinea)
+	fmt.Printf("Pantalla: %dx%d, %d bits por píxel, %d bytes por línea\n",
+		c.Ancho, c.Alto, c.BytesPixel*8, c.BytesLinea)
 	fmt.Printf("Abrir http://%s en el PC. Ctrl+C para salir.\n", direccion)
 
-	log.Fatal(http.ListenAndServe(direccion, rutas(leer)))
+	log.Fatal(http.ListenAndServe(direccion, rutas(&lector)))
 }
 
-func rutas(leer func() (*cuadro, error)) http.Handler {
+func rutas(lector *drm.Lector) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(pagina)
 	})
 	mux.HandleFunc("GET /cuadro", func(w http.ResponseWriter, r *http.Request) {
-		enviarCuadro(w, r, leer)
+		enviarCuadro(w, r, lector)
 	})
 	return mux
 }
 
 // enviarCuadro responde con un PNG en cuanto la pantalla es distinta de la que
 // ya tiene el navegador, que la identifica con el parámetro "visto".
-func enviarCuadro(w http.ResponseWriter, r *http.Request, leer func() (*cuadro, error)) {
+func enviarCuadro(w http.ResponseWriter, r *http.Request, lector *drm.Lector) {
 	visto := r.URL.Query().Get("visto")
 	limite := time.Now().Add(esperaMaxima)
 
 	for {
-		c, err := leer()
+		c, err := capturar(lector)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

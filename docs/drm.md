@@ -1,8 +1,8 @@
 # El fichero drm.go
 
-Este documento explica [drm.go](../internal/framebuffer/drm.go), que describe en Go las peticiones a DRM/KMS, el sistema gráfico de Linux.
+Este documento explica [drm.go](../internal/drm/drm.go), del paquete `internal/drm`. Describe en Go las peticiones a DRM/KMS, el sistema gráfico de Linux.
 
-El fichero no abre la tarjeta ni dibuja. Solo contiene definiciones, que usan [pantalla.go](../internal/framebuffer/pantalla.go) para dibujar y [lector.go](../internal/framebuffer/lector.go) para leer lo que se ve. Qué son el conector, el modo y el CRTC está explicado en [Dibujar con DRM/KMS](framebuffer.md#10-dibujar-con-drmkms).
+El fichero no abre la tarjeta ni dibuja. Contiene las definiciones de las peticiones y la función que las envía al kernel. Las usan [pantalla.go](../internal/drm/pantalla.go) para dibujar y [lector.go](../internal/drm/lector.go) para leer lo que se ve. Qué son el conector, el modo y el CRTC está explicado en [Dibujar con DRM/KMS](framebuffer.md#9-dibujar-con-drmkms).
 
 1. [Qué contiene](#1-qué-contiene)
 2. [Flujo del programa](#2-flujo-del-programa)
@@ -14,16 +14,16 @@ El fichero no abre la tarjeta ni dibuja. Solo contiene definiciones, que usan [p
 
 ## 1. Qué contiene
 
-A DRM se le habla con `ioctl`, igual que a [`/dev/fb0`](framebuffer.md#3-consultar-la-pantalla-desde-go-ioctl). Cada petición necesita un número y una estructura. En C vienen ya escritos en las cabeceras del kernel, pero Go no puede leerlas directamente, así que `drm.go` los declara a mano.
+A DRM se le habla con `ioctl`, igual que a `/dev/fb0`. La función que hace la llamada está al final del fichero, y se explica en [Consultar la pantalla desde Go](framebuffer.md#3-consultar-la-pantalla-desde-go-ioctl). Cada petición necesita un número y una estructura. En C vienen ya escritos en las cabeceras del kernel, pero Go no puede leerlas directamente, así que `drm.go` los declara a mano.
 
 ```text
-drm.go:  números · formatos · estructuras · direccion
-              │                         │
-              ▼                         ▼
      pantalla.go (dibujar)      lector.go (leer)
               └────────────┬────────────┘
                            ▼
-              ioctl, en framebuffer.go  ──►  kernel (vc4)
+drm.go:  números · formatos · estructuras · direccion
+                           │
+                           ▼
+                         ioctl  ──►  kernel (vc4)
 ```
 
 Los nombres están en español. Para buscar en la documentación del kernel hacen falta los originales:
@@ -164,7 +164,7 @@ DRM identifica cada formato con cuatro letras guardadas en un `uint32`. La prime
 
 `XR24` ocupa 32 bits por píxel. El 24 cuenta solo los de color, y la `X` indica que los otros 8 no se usan.
 
-El mapa `colores` traduce ese número a un `Formato`, con los bits que ocupa cada color. Es lo que usan `Extraer` y `Empaquetar`, explicados en [Formato de los píxeles](framebuffer.md#5-formato-de-los-píxeles). El ancho, el alto y los bytes por línea no están en la tabla, porque dependen de cada imagen y se rellenan después. El mapa devuelve una copia, así que rellenarla no cambia la tabla.
+El mapa `colores` traduce ese número a un `Formato`, con los bits que ocupa cada color. Es lo que usan `Extraer` y `Empaquetar`, de [formato.go](../internal/drm/formato.go), explicados en [Formato de los píxeles](framebuffer.md#5-formato-de-los-píxeles). El ancho, el alto y los bytes por línea no están en la tabla, porque dependen de cada imagen y se rellenan después. El mapa devuelve una copia, así que rellenarla no cambia la tabla.
 
 `Lector` rechaza los formatos que no aparecen en `colores`. Para admitir otro formato RGB hay que añadir su número y sus bits.
 

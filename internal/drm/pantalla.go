@@ -1,4 +1,4 @@
-package framebuffer
+package drm
 
 import (
 	"encoding/binary"

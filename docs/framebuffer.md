@@ -4,6 +4,8 @@ Este documento indica como se muestra y pinta la salida de video de la Pi
 
 El framebuffer es la zona de memoria que contiene la imagen de la pantalla. Linux la ofrece como un fichero, `/dev/fb0`: escribir bytes en él cambia lo que se ve en la CRT y leerlos devuelve la imagen actual.
 
+Los programas del proyecto no usan `/dev/fb0`, sino DRM/KMS, que se explica en el [apartado 9](#9-dibujar-con-drmkms). Los apartados 1 a 7 explican con `/dev/fb0` las ideas que comparten los dos, porque es más simple y se puede probar desde la terminal.
+
 Los ejemplos usan una pantalla de 720x576 con 16 bits por píxel, que es lo esperado en la Pi con vídeo compuesto PAL. Los valores reales hay que preguntárselos siempre al kernel.
 
 1. [De la memoria a la CRT](#1-de-la-memoria-a-la-crt)
@@ -14,8 +16,7 @@ Los ejemplos usan una pantalla de 720x576 con 16 bits por píxel, que es lo espe
 6. [Leer y escribir: read, write y mmap](#6-leer-y-escribir-read-write-y-mmap)
 7. [Detalles que afectan a la imagen](#7-detalles-que-afectan-a-la-imagen)
 8. [El visor: ver la pantalla desde el PC](#8-el-visor-ver-la-pantalla-desde-el-pc)
-9. [Mostrar un PNG en la pantalla](#9-mostrar-un-png-en-la-pantalla)
-10. [Dibujar con DRM/KMS](#10-dibujar-con-drmkms)
+9. [Dibujar con DRM/KMS](#9-dibujar-con-drmkms)
 
 ## 1. De la memoria a la CRT
 
@@ -31,7 +32,7 @@ programa en Go
 
 El programa no envía imágenes al televisor. Solo cambia la memoria, y el hardware de vídeo la recorre continuamente para generar la señal. Por eso lo dibujado sigue en pantalla aunque el programa termine, hasta que algo escriba encima.
 
-El sistema gráfico actual de Linux se llama DRM/KMS, y en la Pi lo gestiona el controlador `vc4`. `/dev/fb0` es una interfaz más antigua que DRM mantiene por compatibilidad. Es más limitada, pero basta con abrir un fichero para usarla. El [apartado 10](#10-dibujar-con-drmkms) explica cómo usar DRM directamente.
+El sistema gráfico actual de Linux se llama DRM/KMS, y en la Pi lo gestiona el controlador `vc4`. `/dev/fb0` es una interfaz más antigua que DRM mantiene por compatibilidad. Es más limitada, pero basta con abrir un fichero para usarla. El [apartado 9](#9-dibujar-con-drmkms) explica cómo usar DRM directamente.
 
 ## 2. Consultar la pantalla desde la terminal
 
@@ -121,7 +122,7 @@ Dos errores habituales:
 - **Declarar solo los campos que interesan.** El kernel escribe siempre la estructura completa. Si la de Go es más pequeña, sobrescribe la memoria que haya detrás.
 - **Olvidar los huecos.** C deja bytes vacíos para que cada campo quede en una posición múltiplo de su tamaño. `line_length` está en la posición 48 y no en la 46 por ese motivo. Go coloca los campos igual en arm64, siempre que los tipos coincidan: `__u32` es `uint32`, `__u16` es `uint16` y `unsigned long` es `uintptr`.
 
-Las declaraciones completas están en [framebuffer.go](../internal/framebuffer/framebuffer.go). Ese paquete reúne lo que necesita cualquier programa del proyecto que use la pantalla. Su función `Consultar` hace las dos peticiones y devuelve un `Formato` con el tamaño, los bytes por línea y los bits de cada color. Go solo permite importar lo que hay en `internal/` desde este mismo proyecto.
+Las declaraciones completas en C están en [`linux/fb.h`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fb.h). El proyecto no usa estas dos estructuras, pero sí la misma función `ioctl` con las de DRM, que están en [drm.md](drm.md).
 
 ## 4. De coordenadas a bytes
 
@@ -207,7 +208,7 @@ bits := (uint32(valor)*maximo + 127) / 255 << desplazamiento
 
 Sumar 127, la mitad de 255, hace que la división redondee al valor más cercano. La versión con `>>` de RGB565 trunca, así que en algunos tonos el resultado puede variar en un nivel.
 
-En el código son los métodos `Extraer` y `Empaquetar` de `Campo`, en [framebuffer.go](../internal/framebuffer/framebuffer.go).
+En el código son los métodos `Extraer` y `Empaquetar` de `Campo`, en [formato.go](../internal/drm/formato.go).
 
 | Formato | Rojo | Verde | Azul |
 | --- | --- | --- | --- |
@@ -297,7 +298,7 @@ Arrancarlo y abrir el túnel con el mismo comando:
 ssh -t -L 8080:127.0.0.1:8080 alepi@192.168.1.X "chmod +x visor && sudo ./visor"
 ```
 
-Con `sudo` lee la pantalla con DRM/KMS y muestra cualquier programa. Sin `sudo` también funciona, pero solo puede leer `/dev/fb0`: avisa al arrancar, y los programas del [apartado 10](#10-dibujar-con-drmkms) no se ven.
+Hace falta `sudo` porque el kernel no deja leer la imagen de otro programa sin él. El visor muestra tanto la consola como cualquier programa que dibuje con DRM/KMS.
 
 Abrir <http://127.0.0.1:8080> en el PC y ejecutar las pruebas desde otra terminal. `Ctrl+C` cierra el visor y el túnel.
 
@@ -307,7 +308,6 @@ Para guardar una captura, pulsar con el botón derecho sobre la imagen. El fiche
 
 ```text
 ./visor ─► Linux lo carga ─► arranca el runtime de Go ─► main()
-                                                          ├─ elige el origen: DRM/KMS o /dev/fb0
                                                           ├─ hace una captura de prueba
                                                           └─ espera en 127.0.0.1:8080
                                                                 ├─ GET /        ─► página HTML
@@ -324,10 +324,9 @@ Para guardar una captura, pulsar con el botón derecho sobre la imagen. El fiche
 
 #### 2. Arranque en `main`
 
-1. **Elegir el origen.** `elegirOrigen` intenta leer la pantalla con `framebuffer.Lector`, que usa DRM/KMS. Si no puede, abre `/dev/fb0` y muestra un aviso con el motivo.
-2. **Obtener `leer`.** Es la función que devuelve `elegirOrigen`, y recuerda lo que haya abierto. Así el código web puede pedir una captura sin saber de dónde sale.
-3. **Hacer una captura de prueba.** Si la pantalla no se puede leer, el programa termina aquí con un error. Si se puede, muestra su formato.
-4. **Iniciar el servidor.** `http.ListenAndServe` no devuelve el control, así que `main` se queda en esa línea hasta que se cierra el programa.
+1. **Crear el lector.** `drm.Lector` empieza vacío y no abre nada todavía. Todas las capturas usan el mismo.
+2. **Hacer una captura de prueba.** Esta primera lectura abre la tarjeta y busca la salida. Si falla, por ejemplo por falta de `sudo`, el programa termina aquí con un error. Si no, muestra el formato de la pantalla.
+3. **Iniciar el servidor.** `http.ListenAndServe` no devuelve el control, así que `main` se queda en esa línea hasta que se cierra el programa.
 
 #### 3. Peticiones del navegador
 
@@ -335,7 +334,7 @@ Desde aquí todo ocurre a petición del navegador. Go atiende cada conexión en 
 
 La página se carga una vez desde `/`. Después, su JavaScript pide `/cuadro` una y otra vez, e indica en `visto` la suma CRC-32 de la imagen que ya tiene. Para cada petición, `enviarCuadro` hace lo siguiente:
 
-1. **Capturar.** Copia la pantalla a memoria normal. `capturarDRM` lo hace con `Lector.Leer`, que se explica más abajo. `capturarFB` obtiene el formato con `framebuffer.Consultar` y copia los píxeles con una lectura.
+1. **Capturar.** `capturar` copia la pantalla a memoria normal con `Lector.Leer`, que se explica más abajo.
 2. **Comparar.** Calcula la suma CRC-32 de los bytes copiados.
 3. **Si ha cambiado,** convierte los píxeles a RGB, envía el PNG y termina. El navegador lo muestra y vuelve a pedir.
 4. **Si no ha cambiado,** espera 40 ms y captura de nuevo. A los 10 segundos responde sin imagen, para confirmar que la conexión sigue viva, y el navegador vuelve a pedir.
@@ -370,7 +369,6 @@ El visor solo escucha en `127.0.0.1`, es decir, dentro de la propia Pi. La opci�
 - **Todos los cuadros.** En una animación rápida se salta algunos, y alguna captura puede salir a medias.
 - **Capas superpuestas.** Solo lee la imagen principal. Con DRM, un programa puede poner otras encima, como un cursor o un vídeo.
 - **Imágenes creadas con aceleración 3D.** Suelen guardarse en bloques y no línea a línea. El navegador muestra `formato no soportado`.
-- **Los programas con DRM/KMS, si se arranca sin `sudo`.** En su lugar enseña la consola, que ha quedado oculta.
 
 Con animaciones continuas, crear los PNG ocupa procesador en la Pi. Para medir la velocidad de un programa, es mejor cerrar el visor.
 
@@ -378,47 +376,16 @@ Con animaciones continuas, crear los PNG ocupa procesador en la Pi. Para medir l
 
 | Problema | Solución |
 | --- | --- |
-| `Aviso: leer la pantalla con DRM/KMS necesita sudo` | Se ha arrancado sin `sudo`. Funciona, pero solo con `/dev/fb0` |
+| `leer la pantalla con DRM/KMS necesita sudo` | Arrancar el visor con `sudo` |
+| `permission denied` al abrir `/dev/dri/` | También es por falta de `sudo` |
 | La CRT se queda en negro al cortar un programa con `Ctrl+C` | El visor tiene abierta la tarjeta y solo la suelta si la página está abierta. Abrir la página o cerrar el visor |
-| `open /dev/fb0: no such file or directory` | La Pi no tiene ninguna pantalla activa. Revisar el vídeo compuesto en [init.md](init.md) |
-| `open /dev/fb0: permission denied` | Añadir el usuario al grupo con `sudo usermod -aG video alepi` y volver a conectarse |
+| `no hay salida de vídeo compuesto` | El vídeo compuesto no está activado. Revisar [init.md](init.md) |
 | `bind: address already in use` en la Pi | Ya hay otro visor abierto. Cerrarlo con `sudo pkill visor` |
 | `bind [127.0.0.1]:8080` en el PC | El puerto está ocupado en Windows. Usar `-L 8081:127.0.0.1:8080` y abrir el 8081 |
 | `scp` falla al copiar encima | El visor sigue en marcha. Cerrarlo antes de copiar |
 | `cannot execute binary file` | Se compiló sin `GOOS` y `GOARCH` |
 
-## 9. Mostrar un PNG en la pantalla
-
-[tools/png-a-fb.ps1](../tools/png-a-fb.ps1) convierte un PNG del PC en los bytes exactos que espera `/dev/fb0`. Sirve para probar la pantalla sin escribir un programa.
-
-### Uso de script Powershell
-
-En PowerShell, desde la raíz del repositorio:
-
-```powershell
-./tools/png-a-fb.ps1 C:\ruta\foto.png
-scp C:\ruta\foto.fb alepi@192.168.1.X:
-ssh alepi@192.168.1.X "cat foto.fb > /dev/fb0"
-```
-
-El fichero `.fb` no tiene cabecera, solo píxeles. Por eso únicamente se ve bien si coincide con el formato de la pantalla. Si `bits_per_pixel` es 32 en la Pi, hay que añadir `-Bits 32`. Para otro tamaño están `-Ancho` y `-Alto`.
-
-### Flujo del script Powershell
-
-```text
-foto.png ─► abrir ─► calcular tamaño ─► dibujar en RGB565 ─► copiar bytes ─► foto.fb
-```
-
-1. **Carga.** PowerShell lee el script y carga `System.Drawing`, la biblioteca de imágenes de Windows. No se compila nada.
-2. **Preparación.** Abre el PNG y crea en memoria una imagen negra de 720x576 que ya usa el formato de la pantalla.
-3. **Tamaño.** Calcula el mayor tamaño que cabe sin deformar la imagen, teniendo en cuenta que los píxeles PAL no son cuadrados. Lo que sobra queda en negro.
-4. **Dibujo.** Copia el PNG sobre la imagen negra. Windows convierte los colores a RGB565.
-5. **Bytes.** `LockBits` da acceso a la memoria de esa imagen, que se copia tal cual al fichero `.fb`.
-6. **Cierre.** Muestra el número de bytes y termina. Para 720x576 con 16 bits deben ser 829440.
-
-En la Pi, `cat` lee el fichero y lo escribe en `/dev/fb0` desde el primer píxel. La imagen se queda en pantalla hasta que algo escriba encima, como el texto de la consola.
-
-## 10. Dibujar con DRM/KMS
+## 9. Dibujar con DRM/KMS
 
 En `/dev/fb0` hay una sola imagen: se ve mientras se dibuja, y la consola escribe en ella. Con DRM/KMS el programa reserva sus propias imágenes y pide al hardware que pase de una a otra entre dos campos, así que nunca se ve un cuadro a medias.
 
@@ -444,8 +411,10 @@ imagen (memoria)  ──►  CRTC  ──►  codificador  ──►  conector  
 
 ### Uso desde un programa
 
+El paquete [internal/drm](../internal/drm) reúne lo que necesita cualquier programa del proyecto que use la pantalla. Go solo permite importar lo que hay en `internal/` desde este mismo proyecto.
+
 ```go
-p, err := framebuffer.Abrir()
+p, err := drm.Abrir()
 if err != nil {
   log.Fatal(err)
 }
@@ -518,11 +487,11 @@ En PowerShell, desde la raíz del repositorio:
 
 ```powershell
 $env:GOOS = "linux"; $env:GOARCH = "arm64"
-go test -c -o bin/framebuffer.test ./internal/framebuffer
+go test -c -o bin/drm.test ./internal/drm
 Remove-Item Env:GOOS, Env:GOARCH
 
-scp bin/framebuffer.test alepi@192.168.1.X:
-ssh -t alepi@192.168.1.X "chmod +x framebuffer.test && sudo ./framebuffer.test -test.v"
+scp bin/drm.test alepi@192.168.1.X:
+ssh -t alepi@192.168.1.X "chmod +x drm.test && sudo ./drm.test -test.v"
 ```
 
 `sudo` solo hace falta para `TestLector`, que comprueba que el visor puede leer lo que se dibuja. Sin él, esa prueba se salta.
@@ -533,8 +502,7 @@ Durante unos 5 segundos se ven ocho barras de color y una línea blanca que se m
 | --- | --- |
 | `no hay salida de vídeo compuesto` | El vídeo compuesto no está activado. Revisar [init.md](init.md) |
 | `otro programa está usando la pantalla` | Solo puede haber uno. Cerrar el otro |
-| `permission denied` al abrir `/dev/dri/` | Añadir el usuario al grupo `video`, como en el visor |
-| El visor solo muestra la consola | Se ha arrancado sin `sudo` |
+| `permission denied` al abrir `/dev/dri/` | Añadir el usuario al grupo con `sudo usermod -aG video alepi` y volver a conectarse |
 
 ## Fuentes
 

@@ -1,7 +1,12 @@
-package framebuffer
+// Package drm da acceso a la pantalla de la Pi con DRM/KMS, el sistema gráfico de
+// Linux. Abrir dibuja en ella y Lector copia lo que se ve. Los métodos de Campo
+// convierten colores entre el formato de la imagen y RGB de 8 bits.
+package drm
 
 import (
+	"os"
 	"runtime"
+	"syscall"
 	"unsafe"
 )
 
@@ -155,4 +160,21 @@ func direccion[T any](fijador *runtime.Pinner, lista []T) uint64 {
 	}
 	fijador.Pin(&lista[0])
 	return uint64(uintptr(unsafe.Pointer(&lista[0])))
+}
+
+// ioctl envía una petición al kernel. La estructura de destino tiene que ser la
+// que corresponde a ese número.
+func ioctl(f *os.File, peticion uintptr, destino unsafe.Pointer) error {
+	for {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), peticion, uintptr(destino))
+		switch errno {
+		case 0:
+			return nil
+		case syscall.EINTR:
+			// Una señal ha interrumpido la llamada: se repite. Puede pasar en
+			// cualquier momento, porque el runtime de Go envía señales a sus hilos.
+		default:
+			return errno
+		}
+	}
 }
