@@ -304,7 +304,7 @@ Abrir <http://127.0.0.1:8080> en el PC y ejecutar las pruebas desde otra termina
 
 Para guardar una captura, pulsar con el botón derecho sobre la imagen. El fichero tiene los píxeles originales (720x576), aunque la página la muestre en 4:3.
 
-### Flujo del programa
+### Flujo del programa de visor
 
 ```text
 ./visor ─► Linux lo carga ─► arranca el runtime de Go ─► main()
@@ -431,7 +431,7 @@ for {
 
 `Pantalla` incluye un `Formato`, así que las posiciones y los colores se calculan como en los apartados 4 y 5. `Lienzo` devuelve una imagen distinta después de cada `Mostrar`, y lo que contiene es el penúltimo cuadro. Por eso hay que pintarla entera.
 
-### Flujo del programa
+### Flujo del programa DRM-KMS
 
 ```text
 Abrir ─► buscar tarjeta ─► buscar salida ─► crear 2 imágenes ─► activar (negro)
