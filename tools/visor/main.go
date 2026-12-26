@@ -1,4 +1,4 @@
-// Visor muestra en el navegador del PC lo que hay en /dev/fb0 de la Pi.
+// Visor muestra en el navegador del PC lo que se ve en la pantalla de la Pi.
 package main
 
 import (
@@ -8,10 +8,7 @@ import (
 	"image/png"
 	"log"
 	"net/http"
-	"os"
 	"time"
-
-	"github.com/alejandro-lopco/crt-visualizer/internal/framebuffer"
 )
 
 const (
@@ -30,13 +27,10 @@ const (
 var pagina []byte
 
 func main() {
-	fb, err := os.Open(framebuffer.Dispositivo)
+	leer, origen, err := elegirOrigen()
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer fb.Close()
-
-	leer := func() (*cuadro, error) { return capturar(fb) }
 
 	// Una captura de prueba, para avisar aquí y no en el navegador si algo falla.
 	c, err := leer()
@@ -44,7 +38,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("%s: %dx%d, %d bits por píxel, %d bytes por línea\n",
-		framebuffer.Dispositivo, c.Ancho, c.Alto, c.BytesPixel*8, c.BytesLinea)
+		origen, c.Ancho, c.Alto, c.BytesPixel*8, c.BytesLinea)
 	fmt.Printf("Abrir http://%s en el PC. Ctrl+C para salir.\n", direccion)
 
 	log.Fatal(http.ListenAndServe(direccion, rutas(leer)))

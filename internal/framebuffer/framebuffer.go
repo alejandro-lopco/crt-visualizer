@@ -1,5 +1,7 @@
-// Package framebuffer consulta al kernel el formato de /dev/fb0 y convierte
-// colores entre ese formato y RGB de 8 bits.
+// Package framebuffer da acceso a la pantalla de la Pi. Con DRM/KMS, Abrir dibuja
+// en ella y Lector copia lo que se ve. Consultar obtiene el formato de /dev/fb0,
+// que es lo que lee el visor cuando se arranca sin sudo. Los métodos de Campo
+// convierten colores entre esos formatos y RGB de 8 bits.
 package framebuffer
 
 import (
@@ -61,11 +63,18 @@ type Formato struct {
 }
 
 func ioctl(f *os.File, peticion uintptr, destino unsafe.Pointer) error {
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), peticion, uintptr(destino))
-	if errno != 0 {
-		return errno
+	for {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), peticion, uintptr(destino))
+		switch errno {
+		case 0:
+			return nil
+		case syscall.EINTR:
+			// Una señal ha interrumpido la llamada: se repite. Puede pasar en
+			// cualquier momento, porque el runtime de Go envía señales a sus hilos.
+		default:
+			return errno
+		}
 	}
-	return nil
 }
 
 // Consultar pregunta al kernel el formato actual de la pantalla.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -14,8 +15,39 @@ type cuadro struct {
 	datos []byte
 }
 
-// capturar copia lo que se ve ahora mismo en la pantalla.
-func capturar(fb *os.File) (*cuadro, error) {
+// elegirOrigen decide de dónde salen las capturas y devuelve la función que las
+// hace. Con DRM/KMS se ve todo, pero el kernel pide sudo para leer la imagen de
+// otro programa. Sin él queda /dev/fb0, que solo contiene la consola y lo que
+// dibujen los programas que lo usan.
+func elegirOrigen() (leer func() (*cuadro, error), origen string, err error) {
+	lector := &framebuffer.Lector{}
+	leer = func() (*cuadro, error) { return capturarDRM(lector) }
+	_, errDRM := leer()
+	if errDRM == nil {
+		return leer, "DRM/KMS", nil
+	}
+	lector.Cerrar()
+
+	fb, err := os.Open(framebuffer.Dispositivo)
+	if err != nil {
+		return nil, "", errors.Join(errDRM, err)
+	}
+	fmt.Printf("Aviso: %v.\nLos programas que dibujan con DRM/KMS no se verán.\n", errDRM)
+	leer = func() (*cuadro, error) { return capturarFB(fb) }
+	return leer, framebuffer.Dispositivo, nil
+}
+
+// capturarDRM copia lo que se ve ahora mismo en la pantalla.
+func capturarDRM(lector *framebuffer.Lector) (*cuadro, error) {
+	formato, datos, err := lector.Leer()
+	if err != nil {
+		return nil, err
+	}
+	return &cuadro{Formato: formato, datos: datos}, nil
+}
+
+// capturarFB copia lo que hay ahora mismo en /dev/fb0.
+func capturarFB(fb *os.File) (*cuadro, error) {
 	// Se pregunta en cada captura porque un programa puede cambiar DesplazY para
 	// alternar entre dos imágenes (doble búfer).
 	formato, err := framebuffer.Consultar(fb)

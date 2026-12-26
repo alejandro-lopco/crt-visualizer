@@ -15,6 +15,7 @@ Los ejemplos usan una pantalla de 720x576 con 16 bits por píxel, que es lo espe
 7. [Detalles que afectan a la imagen](#7-detalles-que-afectan-a-la-imagen)
 8. [El visor: ver la pantalla desde el PC](#8-el-visor-ver-la-pantalla-desde-el-pc)
 9. [Mostrar un PNG en la pantalla](#9-mostrar-un-png-en-la-pantalla)
+10. [Dibujar con DRM/KMS](#10-dibujar-con-drmkms)
 
 ## 1. De la memoria a la CRT
 
@@ -30,7 +31,7 @@ programa en Go
 
 El programa no envía imágenes al televisor. Solo cambia la memoria, y el hardware de vídeo la recorre continuamente para generar la señal. Por eso lo dibujado sigue en pantalla aunque el programa termine, hasta que algo escriba encima.
 
-El sistema gráfico actual de Linux se llama DRM/KMS, y en la Pi lo gestiona el controlador `vc4`. `/dev/fb0` es una interfaz más antigua que DRM mantiene por compatibilidad. Es más limitada, pero basta con abrir un fichero para usarla.
+El sistema gráfico actual de Linux se llama DRM/KMS, y en la Pi lo gestiona el controlador `vc4`. `/dev/fb0` es una interfaz más antigua que DRM mantiene por compatibilidad. Es más limitada, pero basta con abrir un fichero para usarla. El [apartado 10](#10-dibujar-con-drmkms) explica cómo usar DRM directamente.
 
 ## 2. Consultar la pantalla desde la terminal
 
@@ -75,15 +76,22 @@ La biblioteca estándar no tiene una función para esto, así que se llama direc
 
 ```go
 func ioctl(f *os.File, peticion uintptr, destino unsafe.Pointer) error {
-  _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), peticion, uintptr(destino))
-  if errno != 0 {
-    return errno
+  for {
+    _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), peticion, uintptr(destino))
+    switch errno {
+    case 0:
+      return nil
+    case syscall.EINTR:
+      // Interrumpida por una señal: se repite.
+    default:
+      return errno
+    }
   }
-  return nil
 }
 ```
 
 - **`syscall.Syscall`** coloca los valores en los registros del procesador y pasa el control al kernel.
+- **`EINTR`** indica que una señal ha interrumpido la llamada. El runtime de Go envía señales a sus propios hilos, así que puede pasar en cualquier momento.
 - **`unsafe.Pointer`** es necesario porque el kernel recibe una dirección de memoria, no un tipo de Go.
 - **`uintptr(destino)`** se escribe dentro de la propia llamada a propósito. Un `uintptr` es un simple número para Go, y si se guardara antes en una variable, la memoria podría moverse o liberarse. En esta posición, Go garantiza que sigue siendo válida.
 
@@ -263,12 +271,12 @@ printf '\033[?25h' | sudo tee /dev/tty1 > /dev/null
 
 ## 8. El visor: ver la pantalla desde el PC
 
-[tools/visor](../tools/visor) lee el framebuffer de la Pi y lo muestra en el navegador del PC. La imagen se actualiza sola cada vez que cambia la pantalla.
+[tools/visor](../tools/visor) lee la imagen que se ve en la pantalla de la Pi y la muestra en el navegador del PC. La imagen se actualiza sola cada vez que cambia la pantalla.
 
 ```text
-Pi:  /dev/fb0 ─► copia (read) ─► ¿ha cambiado? ─► RGB ─► PNG
-                                                          │  túnel SSH
-PC:  navegador en http://127.0.0.1:8080  ◄────────────────┘
+Pi:  imagen visible ─► copia ─► ¿ha cambiado? ─► RGB ─► PNG
+                                                         │  túnel SSH
+PC:  navegador en http://127.0.0.1:8080  ◄───────────────┘
 ```
 
 ### Uso del programa
@@ -286,8 +294,10 @@ scp bin/visor alepi@192.168.1.X:
 Arrancarlo y abrir el túnel con el mismo comando:
 
 ```powershell
-ssh -t -L 8080:127.0.0.1:8080 alepi@192.168.1.X "chmod +x visor && ./visor"
+ssh -t -L 8080:127.0.0.1:8080 alepi@192.168.1.X "chmod +x visor && sudo ./visor"
 ```
+
+Con `sudo` lee la pantalla con DRM/KMS y muestra cualquier programa. Sin `sudo` también funciona, pero solo puede leer `/dev/fb0`: avisa al arrancar, y los programas del [apartado 10](#10-dibujar-con-drmkms) no se ven.
 
 Abrir <http://127.0.0.1:8080> en el PC y ejecutar las pruebas desde otra terminal. `Ctrl+C` cierra el visor y el túnel.
 
@@ -297,7 +307,7 @@ Para guardar una captura, pulsar con el botón derecho sobre la imagen. El fiche
 
 ```text
 ./visor ─► Linux lo carga ─► arranca el runtime de Go ─► main()
-                                                          ├─ abre /dev/fb0
+                                                          ├─ elige el origen: DRM/KMS o /dev/fb0
                                                           ├─ hace una captura de prueba
                                                           └─ espera en 127.0.0.1:8080
                                                                 ├─ GET /        ─► página HTML
@@ -314,8 +324,8 @@ Para guardar una captura, pulsar con el botón derecho sobre la imagen. El fiche
 
 #### 2. Arranque en `main`
 
-1. **Abrir la pantalla.** `os.Open("/dev/fb0")` no lee ningún píxel. Solo obtiene del kernel un descriptor de fichero de solo lectura.
-2. **Definir `leer`.** Es una función que recuerda el fichero abierto. Así el código web puede pedir una captura sin saber de dónde sale.
+1. **Elegir el origen.** `elegirOrigen` intenta leer la pantalla con `framebuffer.Lector`, que usa DRM/KMS. Si no puede, abre `/dev/fb0` y muestra un aviso con el motivo.
+2. **Obtener `leer`.** Es la función que devuelve `elegirOrigen`, y recuerda lo que haya abierto. Así el código web puede pedir una captura sin saber de dónde sale.
 3. **Hacer una captura de prueba.** Si la pantalla no se puede leer, el programa termina aquí con un error. Si se puede, muestra su formato.
 4. **Iniciar el servidor.** `http.ListenAndServe` no devuelve el control, así que `main` se queda en esa línea hasta que se cierra el programa.
 
@@ -325,7 +335,7 @@ Desde aquí todo ocurre a petición del navegador. Go atiende cada conexión en 
 
 La página se carga una vez desde `/`. Después, su JavaScript pide `/cuadro` una y otra vez, e indica en `visto` la suma CRC-32 de la imagen que ya tiene. Para cada petición, `enviarCuadro` hace lo siguiente:
 
-1. **Capturar.** `capturar` obtiene el formato con `framebuffer.Consultar`, que hace dos `ioctl`, y copia la pantalla a memoria normal con una lectura.
+1. **Capturar.** Copia la pantalla a memoria normal. `capturarDRM` lo hace con `Lector.Leer`, que se explica más abajo. `capturarFB` obtiene el formato con `framebuffer.Consultar` y copia los píxeles con una lectura.
 2. **Comparar.** Calcula la suma CRC-32 de los bytes copiados.
 3. **Si ha cambiado,** convierte los píxeles a RGB, envía el PNG y termina. El navegador lo muestra y vuelve a pedir.
 4. **Si no ha cambiado,** espera 40 ms y captura de nuevo. A los 10 segundos responde sin imagen, para confirmar que la conexión sigue viva, y el navegador vuelve a pedir.
@@ -334,7 +344,21 @@ La primera petición lleva `visto` vacío y por eso recibe una imagen enseguida.
 
 #### 4. Cierre
 
-`Ctrl+C` termina el proceso al momento, y el kernel cierra `/dev/fb0` y libera el puerto. El `defer fb.Close()` de `main` no llega a ejecutarse, porque tanto `Ctrl+C` como `log.Fatal` se lo saltan. Aquí no importa: el kernel cierra siempre los ficheros de un proceso cuando termina.
+`Ctrl+C` termina el proceso al momento. El programa no cierra nada por su cuenta, porque no hace falta: el kernel cierra siempre los ficheros de un proceso cuando termina, y también libera el puerto.
+
+### Cómo lee la imagen de otro programa
+
+`Lector.Leer` hace estos pasos en cada captura:
+
+1. `GETCRTC` indica qué imagen se está viendo.
+2. `GETFB2` da su formato y acceso a su memoria. El kernel solo da ese acceso al *master* o a `root`, y por eso hace falta `sudo`.
+3. `MAP_DUMB` y `mmap` hacen visible esa memoria, y se copia línea a línea. DRM no tiene un equivalente a leer los píxeles con `read`.
+4. `GEM_CLOSE` suelta la memoria. Cada `GETFB2` la abre de nuevo, así que sin este paso se acumularían.
+
+El visor mantiene abierta la tarjeta, y eso obliga a dos cuidados:
+
+- **No quedarse con el control.** Si es el primero en abrir la tarjeta, se convierte en su *master* y ningún programa podría dibujar. Renuncia enseguida con `DROP_MASTER`.
+- **No dejar la CRT en negro.** Si un programa termina sin llamar a `Cerrar`, su imagen desaparece, y el kernel no recupera la consola hasta que nadie tiene la tarjeta abierta. Cuando `Leer` ve que no hay imagen, la cierra y la vuelve a abrir.
 
 ### Por qué hace falta el túnel
 
@@ -344,7 +368,9 @@ El visor solo escucha en `127.0.0.1`, es decir, dentro de la propia Pi. La opci�
 
 - **La señal real.** Enseña lo que hay en memoria, no lo que sale por el cable. El color PAL, el entrelazado, los bordes recortados y los fallos de conexión solo se ven en la CRT.
 - **Todos los cuadros.** En una animación rápida se salta algunos, y alguna captura puede salir a medias.
-- **Programas que usan DRM directamente** (`/dev/dri/card0`), porque no pasan por `/dev/fb0`.
+- **Capas superpuestas.** Solo lee la imagen principal. Con DRM, un programa puede poner otras encima, como un cursor o un vídeo.
+- **Imágenes creadas con aceleración 3D.** Suelen guardarse en bloques y no línea a línea. El navegador muestra `formato no soportado`.
+- **Los programas con DRM/KMS, si se arranca sin `sudo`.** En su lugar enseña la consola, que ha quedado oculta.
 
 Con animaciones continuas, crear los PNG ocupa procesador en la Pi. Para medir la velocidad de un programa, es mejor cerrar el visor.
 
@@ -352,9 +378,11 @@ Con animaciones continuas, crear los PNG ocupa procesador en la Pi. Para medir l
 
 | Problema | Solución |
 | --- | --- |
+| `Aviso: leer la pantalla con DRM/KMS necesita sudo` | Se ha arrancado sin `sudo`. Funciona, pero solo con `/dev/fb0` |
+| La CRT se queda en negro al cortar un programa con `Ctrl+C` | El visor tiene abierta la tarjeta y solo la suelta si la página está abierta. Abrir la página o cerrar el visor |
 | `open /dev/fb0: no such file or directory` | La Pi no tiene ninguna pantalla activa. Revisar el vídeo compuesto en [init.md](init.md) |
 | `open /dev/fb0: permission denied` | Añadir el usuario al grupo con `sudo usermod -aG video alepi` y volver a conectarse |
-| `bind: address already in use` en la Pi | Ya hay otro visor abierto. Cerrarlo con `pkill visor` |
+| `bind: address already in use` en la Pi | Ya hay otro visor abierto. Cerrarlo con `sudo pkill visor` |
 | `bind [127.0.0.1]:8080` en el PC | El puerto está ocupado en Windows. Usar `-L 8081:127.0.0.1:8080` y abrir el 8081 |
 | `scp` falla al copiar encima | El visor sigue en marcha. Cerrarlo antes de copiar |
 | `cannot execute binary file` | Se compiló sin `GOOS` y `GOARCH` |
@@ -390,9 +418,130 @@ foto.png ─► abrir ─► calcular tamaño ─► dibujar en RGB565 ─► co
 
 En la Pi, `cat` lee el fichero y lo escribe en `/dev/fb0` desde el primer píxel. La imagen se queda en pantalla hasta que algo escriba encima, como el texto de la consola.
 
+## 10. Dibujar con DRM/KMS
+
+En `/dev/fb0` hay una sola imagen: se ve mientras se dibuja, y la consola escribe en ella. Con DRM/KMS el programa reserva sus propias imágenes y pide al hardware que pase de una a otra entre dos campos, así que nunca se ve un cuadro a medias.
+
+| | `/dev/fb0` | DRM/KMS |
+| --- | --- | --- |
+| Preparación | Abrir un fichero | Elegir la salida, el modo y crear las imágenes |
+| Imágenes | Una, compartida con la consola | Las que cree el programa |
+| Cambio de cuadro | Se ve mientras se dibuja | De una vez, entre dos campos PAL |
+| Color | 16 bits, lo que pide el controlador | 32 bits (XRGB8888), lo que elige el programa |
+| Al terminar el programa | La imagen se queda | Vuelve la consola |
+
+### Las piezas
+
+```text
+imagen (memoria)  ──►  CRTC  ──►  codificador  ──►  conector  ──►  CRT
+                       recorre     genera la         Composite-1
+                       la imagen   señal PAL
+```
+
+- **Conector.** La salida física. No se comprueba si está conectado, porque por vídeo compuesto la Pi no puede saber si hay un televisor.
+- **Modo.** El tamaño y los tiempos de la señal. El conector ofrece también 720x480, de NTSC. El de PAL se reconoce porque cada línea dura 864 píxeles, contando la parte que no se ve.
+- **CRTC.** El circuito que recorre la memoria de la imagen sin parar. No todos sirven para todas las salidas.
+
+### Uso desde un programa
+
+```go
+p, err := framebuffer.Abrir()
+if err != nil {
+  log.Fatal(err)
+}
+defer p.Cerrar()
+
+for {
+  lienzo := p.Lienzo() // Memoria de la imagen oculta.
+  // Dibujar el cuadro entero en lienzo.
+  if err := p.Mostrar(); err != nil {
+    return err
+  }
+}
+```
+
+`Pantalla` incluye un `Formato`, así que las posiciones y los colores se calculan como en los apartados 4 y 5. `Lienzo` devuelve una imagen distinta después de cada `Mostrar`, y lo que contiene es el penúltimo cuadro. Por eso hay que pintarla entera.
+
+### Flujo del programa
+
+```text
+Abrir ─► buscar tarjeta ─► buscar salida ─► crear 2 imágenes ─► activar (negro)
+                                                                    │
+                     ┌──────────────────────────────────────────────┘
+                     ▼
+                  Lienzo ─► dibujar ─► Mostrar ─► esperar el aviso ─┐
+                     ▲                                              │
+                     └──────────────────────────────────────────────┘
+Cerrar ─► volver a la consola ─► deshacer los mmap ─► cerrar la tarjeta
+```
+
+#### 1. `Abrir`
+
+1. **Buscar la tarjeta.** La Pi 4 tiene dos en `/dev/dri/`: una de vídeo y otra de 3D. `buscarTarjeta` mira en `/sys/class/drm` cuál tiene el conector de vídeo compuesto.
+2. **Abrirla.** El primer programa que abre la tarjeta es su *master*, el único que puede cambiar la pantalla. No hace falta `sudo` si el usuario está en el grupo `video`.
+3. **Buscar la salida.** `buscarSalida` pide las listas de conectores y CRTC, y elige el conector, el modo y el CRTC. Cada lista se pide dos veces: la primera para saber cuántos elementos tiene y la segunda para recibirlos.
+4. **Guardar lo que se ve.** `GETCRTC` devuelve la imagen y el modo de la consola.
+5. **Crear dos imágenes.** Para cada una, `CREATE_DUMB` reserva la memoria, `ADDFB2` indica su formato y `MAP_DUMB` permite usarla con `mmap`.
+6. **Activar la primera** con `SETCRTC`. La memoria nueva está a cero, así que la pantalla queda en negro.
+
+#### 2. Cada cuadro
+
+1. `Lienzo` devuelve la memoria de la imagen que no se ve, y el programa dibuja en ella.
+2. `Mostrar` pide el cambio con `PAGE_FLIP`. La llamada vuelve enseguida, antes de que se haga.
+3. Después lee de la tarjeta. La lectura no termina hasta que el kernel avisa de que el cambio se ha hecho. PAL tiene 50 campos por segundo, así que lo esperado es un cuadro cada 20 ms.
+
+#### 3. `Cerrar`
+
+1. Vuelve a poner la imagen y el modo guardados.
+2. Deshace los `mmap`. Es necesario hacerlo antes de cerrar, porque cada uno mantiene abierto el fichero.
+3. Cierra la tarjeta, y el kernel libera las imágenes.
+
+Con `Ctrl+C` no se ejecuta `Cerrar`, pero el kernel hace lo mismo cuando nadie más tiene la tarjeta abierta. El [visor](#cómo-lee-la-imagen-de-otro-programa) la tiene abierta, y la suelta cuando ve que no hay imagen.
+
+### Listas dentro de una estructura
+
+Algunas estructuras de DRM llevan dentro la dirección de una lista, guardada en un `uint64`. Para Go es un número cualquiera: no sabe que apunta a memoria y podría mover o liberar la lista antes de que el kernel escriba en ella. `runtime.Pinner` la fija hasta que se llama a `Unpin`:
+
+```go
+var fijador runtime.Pinner
+defer fijador.Unpin()
+fijador.Pin(&lista[0])
+```
+
+Con `/dev/fb0` no hacía falta, porque sus estructuras no contienen direcciones de Go.
+
+Los números de las peticiones y las estructuras están explicados en [drm.md](drm.md).
+
+### Probarlo en la Pi
+
+En PowerShell, desde la raíz del repositorio:
+
+```powershell
+$env:GOOS = "linux"; $env:GOARCH = "arm64"
+go test -c -o bin/framebuffer.test ./internal/framebuffer
+Remove-Item Env:GOOS, Env:GOARCH
+
+scp bin/framebuffer.test alepi@192.168.1.X:
+ssh -t alepi@192.168.1.X "chmod +x framebuffer.test && sudo ./framebuffer.test -test.v"
+```
+
+`sudo` solo hace falta para `TestLector`, que comprueba que el visor puede leer lo que se dibuja. Sin él, esa prueba se salta.
+
+Durante unos 5 segundos se ven ocho barras de color y una línea blanca que se mueve sin partirse. Después vuelve la consola. En la terminal aparecen el conector, el CRTC y el tiempo por cuadro.
+
+| Problema | Causa |
+| --- | --- |
+| `no hay salida de vídeo compuesto` | El vídeo compuesto no está activado. Revisar [init.md](init.md) |
+| `otro programa está usando la pantalla` | Solo puede haber uno. Cerrar el otro |
+| `permission denied` al abrir `/dev/dri/` | Añadir el usuario al grupo `video`, como en el visor |
+| El visor solo muestra la consola | Se ha arrancado sin `sudo` |
+
 ## Fuentes
 
 - [Documentación del framebuffer en el kernel](https://docs.kernel.org/fb/framebuffer.html)
 - [Definición de las estructuras: `linux/fb.h`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/fb.h)
+- [Documentación de KMS en el kernel](https://docs.kernel.org/gpu/drm-kms.html)
+- [Estructuras de DRM: `drm/drm_mode.h`](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/include/uapi/drm/drm_mode.h)
 - [Controlador `vc4` del kernel de la Raspberry Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/gpu/drm/vc4/vc4_drv.c)
 - [Reglas de `unsafe.Pointer` en Go](https://pkg.go.dev/unsafe#Pointer)
+- [`runtime.Pinner`](https://pkg.go.dev/runtime#Pinner)
