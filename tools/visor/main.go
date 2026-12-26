@@ -10,10 +10,11 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/alejandro-lopco/crt-visualizer/internal/framebuffer"
 )
 
 const (
-	dispositivo = "/dev/fb0"
 	// Solo acepta conexiones de la propia Pi. El PC llega por el túnel SSH.
 	direccion = "127.0.0.1:8080"
 	// Pausa entre lecturas mientras no hay cambios: 25 por segundo, como PAL.
@@ -29,7 +30,7 @@ const (
 var pagina []byte
 
 func main() {
-	fb, err := os.Open(dispositivo)
+	fb, err := os.Open(framebuffer.Dispositivo)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("%s: %dx%d, %d bits por píxel, %d bytes por línea\n",
-		dispositivo, c.ancho, c.alto, c.bytesPixel*8, c.bytesLinea)
+		framebuffer.Dispositivo, c.Ancho, c.Alto, c.BytesPixel*8, c.BytesLinea)
 	fmt.Printf("Abrir http://%s en el PC. Ctrl+C para salir.\n", direccion)
 
 	log.Fatal(http.ListenAndServe(direccion, rutas(leer)))

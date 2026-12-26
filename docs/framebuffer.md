@@ -1,4 +1,6 @@
-# El framebuffer: cómo se dibuja y se lee la pantalla de la Pi
+# El framebuffer
+
+Este documento indica como se muestra y pinta la salida de video de la Pi
 
 El framebuffer es la zona de memoria que contiene la imagen de la pantalla. Linux la ofrece como un fichero, `/dev/fb0`: escribir bytes en él cambia lo que se ve en la CRT y leerlos devuelve la imagen actual.
 
@@ -111,7 +113,7 @@ Dos errores habituales:
 - **Declarar solo los campos que interesan.** El kernel escribe siempre la estructura completa. Si la de Go es más pequeña, sobrescribe la memoria que haya detrás.
 - **Olvidar los huecos.** C deja bytes vacíos para que cada campo quede en una posición múltiplo de su tamaño. `line_length` está en la posición 48 y no en la 46 por ese motivo. Go coloca los campos igual en arm64, siempre que los tipos coincidan: `__u32` es `uint32`, `__u16` es `uint16` y `unsigned long` es `uintptr`.
 
-Las declaraciones completas están en [framebuffer.go](../tools/visor/framebuffer.go).
+Las declaraciones completas están en [framebuffer.go](../internal/framebuffer/framebuffer.go). Ese paquete reúne lo que necesita cualquier programa del proyecto que use la pantalla. Su función `Consultar` hace las dos peticiones y devuelve un `Formato` con el tamaño, los bytes por línea y los bits de cada color. Go solo permite importar lo que hay en `internal/` desde este mismo proyecto.
 
 ## 4. De coordenadas a bytes
 
@@ -188,6 +190,16 @@ Los campos `red`, `green` y `blue` indican en qué bit empieza cada color (`offs
 maximo := uint32(1)<<longitud - 1
 valor := (pixel >> desplazamiento & maximo) * 255 / maximo
 ```
+
+Para dibujar se hace lo contrario con cada color, y los tres resultados se juntan con `|`:
+
+```go
+bits := (uint32(valor)*maximo + 127) / 255 << desplazamiento
+```
+
+Sumar 127, la mitad de 255, hace que la división redondee al valor más cercano. La versión con `>>` de RGB565 trunca, así que en algunos tonos el resultado puede variar en un nivel.
+
+En el código son los métodos `Extraer` y `Empaquetar` de `Campo`, en [framebuffer.go](../internal/framebuffer/framebuffer.go).
 
 | Formato | Rojo | Verde | Azul |
 | --- | --- | --- | --- |
@@ -313,7 +325,7 @@ Desde aquí todo ocurre a petición del navegador. Go atiende cada conexión en 
 
 La página se carga una vez desde `/`. Después, su JavaScript pide `/cuadro` una y otra vez, e indica en `visto` la suma CRC-32 de la imagen que ya tiene. Para cada petición, `enviarCuadro` hace lo siguiente:
 
-1. **Capturar.** `capturar` consulta el formato con dos `ioctl` y copia la pantalla a memoria normal con una lectura.
+1. **Capturar.** `capturar` obtiene el formato con `framebuffer.Consultar`, que hace dos `ioctl`, y copia la pantalla a memoria normal con una lectura.
 2. **Comparar.** Calcula la suma CRC-32 de los bytes copiados.
 3. **Si ha cambiado,** convierte los píxeles a RGB, envía el PNG y termina. El navegador lo muestra y vuelve a pedir.
 4. **Si no ha cambiado,** espera 40 ms y captura de nuevo. A los 10 segundos responde sin imagen, para confirmar que la conexión sigue viva, y el navegador vuelve a pedir.

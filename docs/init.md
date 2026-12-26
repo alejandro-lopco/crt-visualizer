@@ -1,4 +1,6 @@
-# Raspberry Pi 4: Instalación de sistema operativo y prueba de video en CRT
+# Raspberry Pi 4
+
+Este documento indica la instalación de sistema operativo y prueba de video en CRT
 
 OS: **Raspberry Pi OS Lite (64-bit)**.
 
