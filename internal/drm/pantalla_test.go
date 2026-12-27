@@ -73,7 +73,7 @@ func TestPantalla(t *testing.T) {
 		}
 	}
 
-	const cuadros, grosor = 250, 8
+	const cuadros, grosor = 250, 16
 	inicio := time.Now()
 	for i := range cuadros {
 		lienzo := p.Lienzo()
