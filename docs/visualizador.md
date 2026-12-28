@@ -1,12 +1,12 @@
 # El visualizador
 
-El programa principal del proyecto está en la raíz del repositorio. De momento no usa audio: muestra un fondo negro con una rejilla gris y, encima, una columna de 8 bloques de color cian que se llena desde abajo y se vacía desde arriba.
+El programa principal del proyecto está en la raíz del repositorio. De momento no usa audio: muestra un fondo negro con una rejilla gris y, encima, 8 columnas de 8 bloques de color cian. Cada columna se llena desde abajo y se vacía desde arriba, un paso por delante de la que tiene a su izquierda, y entre todas forman una onda. Cuando haya audio, cada columna mostrará un rango de frecuencias.
 
 | Fichero | Qué hace |
 | --- | --- |
 | [main.go](../main.go) | Abre la pantalla, repite el bucle de dibujo y la cierra |
 | [fondo.go](../fondo.go) | Dibuja el fondo |
-| [visualizador.go](../visualizador.go) | Dibuja los bloques y decide cuántos se encienden |
+| [visualizador.go](../visualizador.go) | Dibuja las columnas de bloques y decide cuántos se encienden en cada una |
 | [internal/drm](../internal/drm) | Lleva la imagen a la CRT. Se explica en [Dibujar con DRM/KMS](framebuffer.md#9-dibujar-con-drmkms) |
 
 ## Uso del programa
@@ -28,6 +28,18 @@ Para verlo en el PC, arrancar el [visor](framebuffer.md#8-el-visor-ver-la-pantal
 
 La rejilla tiene líneas cada 48 píxeles y la primera está a 24 del borde. Las que no se vean en la CRT indican cuánto recorta el televisor.
 
+## Cambiar el número de columnas
+
+Las medidas son constantes de [visualizador.go](../visualizador.go). Las columnas y sus huecos ocupan 624 de los 720 píxeles de ancho, y quedan 48 libres a cada lado para lo que recorta el televisor. Para mantener ese margen, `anchoBloque + separacionX` tiene que ser siempre `640 / numColumnas`:
+
+| `numColumnas` | `anchoBloque` | `separacionX` |
+| --- | --- | --- |
+| 8 | 64 | 16 |
+| 10 | 48 | 16 |
+| 16 | 24 | 16 |
+
+Si las columnas no caben, no aparece ningún aviso. En memoria no hay borde derecho: las líneas van una detrás de otra, y lo que se sale por un lado aparece en la línea vecina.
+
 ## Flujo del programa
 
 ```text
@@ -35,9 +47,9 @@ main ─► ejecutar ─► Abrir ─► dibujarFondo (una vez)
                                    │
      ┌─────────────────────────────┘
      ▼
-  Lienzo ─► copiar el fondo ─► dibujarBloques ─► Mostrar ─┐
-     ▲                                                    │
-     └───────────────── 50 veces por segundo ─────────────┘
+  Lienzo ─► copiar el fondo ─► nivelesPrueba ─► dibujarBloques ─► Mostrar ─┐
+     ▲                                                                     │
+     └───────────────────────── 50 veces por segundo ──────────────────────┘
 Ctrl+C ─► termina el cuadro ─► Cerrar ─► vuelve la consola
 ```
 
@@ -56,8 +68,10 @@ Es igual que en el [visor](framebuffer.md#1-carga-antes-de-main): el kernel carg
 
 1. `Lienzo` devuelve la imagen que no se está viendo.
 2. `copy` pone el fondo encima de lo que tenía, que era el penúltimo cuadro. Son 1,6 MB. Así se borran también los bloques anteriores.
-3. `bloquesEncendidos` convierte el número de cuadro en cuántos bloques se encienden: 0, 1, 2… hasta 8 y otra vez hasta 0. Cambia cada 10 cuadros (`cuadrosPorPaso`), es decir, cada 0,2 segundos, y el ciclo completo dura 3,2. Cuando haya audio, este número saldrá del sonido.
-4. `dibujarBloques` pinta esos bloques directamente en el lienzo, empezando por el de abajo.
+3. `nivelesPrueba` decide cuántos bloques se encienden en cada columna y los devuelve en un array, `[numColumnas]int`. Cuando haya audio, estos números saldrán del sonido.
+   - Para cada columna llama a `bloquesEncendidos`, que convierte un número de cuadro en un nivel: 0, 1, 2… hasta 8 y otra vez hasta 0. Cambia cada 10 cuadros (`cuadrosPorPaso`), es decir, cada 0,2 segundos, y el ciclo completo dura 3,2.
+   - A cada columna le suma 10 cuadros más que a la anterior. Por eso va un paso por delante.
+4. `dibujarBloques` recorre las columnas de izquierda a derecha y pinta los bloques de cada una directamente en el lienzo, empezando por el de abajo.
 5. `Mostrar` cambia de imagen y espera a que se haya hecho. Es lo que marca el ritmo: un cuadro cada 20 ms.
 
 Ningún bloque se borra uno a uno. Cada cuadro se dibuja entero desde cero, y un bloque desaparece porque en ese cuadro ya no se pinta.

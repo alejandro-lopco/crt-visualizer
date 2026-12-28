@@ -1,5 +1,5 @@
 // Crt-visualizer es un visualizador de audio para la CRT.
-// De momento muestra un fondo provisional y una columna de bloques de prueba.
+// De momento muestra un fondo provisional y columnas de bloques de prueba.
 package main
 
 import (
@@ -45,7 +45,7 @@ func ejecutar() (err error) {
 		lienzo := pantalla.Lienzo()
 		copy(lienzo, fondo)
 
-		dibujarBloques(pantalla.Formato, lienzo, bloquesEncendidos(i))
+		dibujarBloques(pantalla.Formato, lienzo, nivelesPrueba(i))
 
 		if err := pantalla.Mostrar(); err != nil {
 			return err
